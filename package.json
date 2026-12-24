@@ -27,7 +27,7 @@
   },
   "homepage": "https://github.com/Betterez/btrz-auth-api-key",
   "dependencies": {
-    "axios": "1.18.1",
+    "axios": "1.22.0",
     "btrz-simple-dao": "4.6.0",
     "jsonwebtoken": "9.0.3",
     "passport": "0.7.0",
