@@ -160,13 +160,18 @@ function Authenticator(options, logger) {
   }
 
   function innerAuthenticateMiddleware(req, res, next) {
-    const jwtToken = getAuthToken(req);
+    const jwtToken = getPresentedJwt(req);
     const decodedToken = decodeToken(jwtToken);
     const isXApiKey = req.headers[strategyOptions.apiKeyHeader] || req.query[strategyOptions.apiKeyField];
     const someAuthAttempt = decodedToken || isXApiKey;
     const isInternalToken = decodedToken && decodedToken.iss === constants.INTERNAL_AUTH_TOKEN_ISSUER;
 
-    if(isInternalToken) {
+    if (isInternalToken) {
+      if (!verifyInternalToken(jwtToken, internalAuthTokenSigningSecrets)) {
+        logger.error("authenticate: Failed to validate internal auth token using any signing key");
+        return res.status(401).send("Unauthorized");
+      }
+
       req.internalUser = true;
     }
 
@@ -180,13 +185,18 @@ function Authenticator(options, logger) {
   passport.use(new LocalStrategy(strategyOptions,
     function (req, apikey, done) {
       let onSuccess = function (result) {
-        const jwtToken = getAuthToken(req);
+        const jwtToken = getPresentedJwt(req);
         req.application = result;
-        req.tokens = { token: apikey, jwtToken };
-        // if jwtToken is present obtain user from it
-        if (result && result.privateKey && jwtToken) {
+        req.tokens = { token: apikey, jwtToken: getAuthToken(req) };
+
+        if (result && jwtToken && !req.internalUser && !isTestToken(jwtToken)) {
           const user = fetchUserFromJwtToken(jwtToken, result.privateKey);
-          if (user && user.aud === 'customer') {
+
+          if (!user) {
+            return done(null, false);
+          }
+
+          if (user.aud === 'customer') {
             req.customer = user;
           } else {
             req.user = user;
@@ -206,6 +216,14 @@ function Authenticator(options, logger) {
 
   function getAuthToken(req) {
     return req.headers.authorization ? req.headers.authorization.replace(/^Bearer /, "") : null;
+  }
+
+  // Basic credentials share the Authorization header but are not a JWT
+  function getPresentedJwt(req) {
+    if (!req.headers.authorization || /^Basic /i.test(req.headers.authorization)) {
+      return null;
+    }
+    return getAuthToken(req) || null;
   }
 
   function decodeToken(token) {
@@ -466,23 +484,12 @@ function Authenticator(options, logger) {
   function fetchUserFromJwtToken(jwtToken, privateKey) {
     let user = null;
     try {
-      const decodedToken = decodeToken(jwtToken);
-      const testToken = isTestToken(jwtToken);
-      if (decodedToken) {
-        const isInternalToken = decodedToken.iss === constants.INTERNAL_AUTH_TOKEN_ISSUER;
-        if (!isInternalToken) {
-          if (testToken) {
-            user = getTestUser(jwtToken);
-          } else {
-            const userTokenVerifyOptions = {
-              algorithms: ["HS512"],
-              subject: "account_user_sign_in",
-              issuer: constants.USER_AUTH_TOKEN_ISSUER,
-            };
-            user = jwt.verify(jwtToken, privateKey, userTokenVerifyOptions);
-          }
-        }
-      }
+      const userTokenVerifyOptions = {
+        algorithms: ["HS512"],
+        subject: "account_user_sign_in",
+        issuer: constants.USER_AUTH_TOKEN_ISSUER,
+      };
+      user = jwt.verify(jwtToken, privateKey, userTokenVerifyOptions);
     } catch (err) {
       logger.error(`Passport localapikey validation: ${err.name || 'Unexpected error'} occurred fetching the user from the jwt`, err);
     }

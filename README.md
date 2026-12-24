@@ -61,6 +61,19 @@ After authentication you can just do:
 
     var loggedUser = req.principal;
 
+#### auth.authenticate()
+
+Validates the X-API-KEY on every route except the `ignoredRoutes`.
+
+When the request also carries a JWT in the `Authorization` header, the JWT is verified on every route, including routes that do not require one:
+
+- An internal token (issuer `btrz-api-client`) must be signed with the main or secondary `internalAuthTokenSigningSecrets`. Only then is `req.internalUser` set.
+- Any other token must be a user or customer token signed with the application's `privateKey`.
+- A token that is malformed, expired or signed with another key returns 401.
+- The configured `testToken` and `Basic` credentials are not verified as JWTs.
+
+A request without an `Authorization` header is authenticated by its X-API-KEY alone.
+
 #### Options object
 
 The options object for the Authenticator should have the following structure.

@@ -164,6 +164,9 @@ describe("Express integration", function () {
     app.get("/unsecureWithUser", function (req, res) {
       res.status(200).json(req.user);
     });
+    app.get("/internal-flag", function (req, res) {
+      res.status(200).json({internalUser: Boolean(req.internalUser)});
+    });
     simpleDao = new SimpleDao(options);
     const db = await simpleDao.connect();
     await db.collection(options.collection.name)
@@ -1131,6 +1134,104 @@ describe("Express integration", function () {
       const internalToken3 = internalAuthTokenProvider.getToken();
       assert.ok(internalToken3);
       assert.notStrictEqual(internalToken3, internalToken2);
+    });
+  });
+
+  describe("a JWT presented on a route that does not require one", () => {
+    const forgedInternalToken = jwt.sign({}, chance.hash(), internalTokenSigningOptions);
+    const tokenSignedWithAnotherKey = jwt.sign({user: testFullUser, aud: "betterez-app"}, chance.guid(), userTokenSigningOptions);
+    const {expiresIn, ...userTokenSigningOptionsWithoutExpiry} = userTokenSigningOptions;
+    const expiredToken = jwt.sign(
+      {user: testFullUser, aud: "betterez-app", exp: Math.floor(Date.now() / 1000) - 60},
+      privateKey,
+      userTokenSigningOptionsWithoutExpiry
+    );
+
+    function getWithToken(path, token) {
+      return request(app)
+        .get(path)
+        .set("X-API-KEY", validKey)
+        .set("Authorization", `Bearer ${token}`)
+        .set("Accept", "application/json");
+    }
+
+    it("should return 401 for an internal token signed with an unknown secret", async () => {
+      const response = await getWithToken("/backoffice", forgedInternalToken);
+
+      assert.strictEqual(response.status, 401);
+    });
+
+    it("should return 401 for an internal token signed with an unknown secret on an unsecured route", async () => {
+      const response = await getWithToken("/internal-flag", forgedInternalToken);
+
+      assert.strictEqual(response.status, 401);
+    });
+
+    it("should return 401 for an internal token signed with an unknown secret on an ignored route", async () => {
+      const response = await request(app)
+        .get("/api-docs")
+        .set("Authorization", `Bearer ${forgedInternalToken}`)
+        .set("Accept", "application/json");
+
+      assert.strictEqual(response.status, 401);
+    });
+
+    it("should return 401 for a user token signed with another key", async () => {
+      const response = await getWithToken("/backoffice", tokenSignedWithAnotherKey);
+
+      assert.strictEqual(response.status, 401);
+    });
+
+    it("should return 401 for an expired user token", async () => {
+      const response = await getWithToken("/backoffice", expiredToken);
+
+      assert.strictEqual(response.status, 401);
+    });
+
+    it("should return 401 for a malformed token", async () => {
+      const response = await getWithToken("/backoffice", "invalid");
+
+      assert.strictEqual(response.status, 401);
+    });
+
+    it("should mark the request as internal for a valid internal token", async () => {
+      const response = await getWithToken("/internal-flag", validInternalToken);
+
+      assert.strictEqual(response.status, 200);
+      assert.deepStrictEqual(response.body, {internalUser: true});
+    });
+
+    it("should not mark the request as internal for a valid user token", async () => {
+      const response = await getWithToken("/internal-flag", validToken);
+
+      assert.strictEqual(response.status, 200);
+      assert.deepStrictEqual(response.body, {internalUser: false});
+    });
+
+    it("should accept a valid internal token without X-API-KEY on an ignored route", async () => {
+      const response = await request(app)
+        .get("/api-docs")
+        .set("Authorization", `Bearer ${validInternalToken}`)
+        .set("Accept", "application/json");
+
+      assert.strictEqual(response.status, 200);
+    });
+
+    it("should accept the configured test token", async () => {
+      const response = await getWithToken("/backoffice", testToken);
+
+      assert.strictEqual(response.status, 200);
+    });
+
+    it("should not treat Basic credentials as a JWT", async () => {
+      const response = await request(app)
+        .get("/internal-flag")
+        .set("X-API-KEY", validKey)
+        .set("Authorization", `Basic ${Buffer.from("user:password").toString("base64")}`)
+        .set("Accept", "application/json");
+
+      assert.strictEqual(response.status, 200);
+      assert.deepStrictEqual(response.body, {internalUser: false});
     });
   });
 
