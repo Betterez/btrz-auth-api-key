@@ -71,6 +71,7 @@ When the request also carries a JWT in the `Authorization` header, the JWT is ve
 - Any other token must be a user or customer token signed with the application's `privateKey`.
 - A token that is malformed, expired or signed with another key returns 401.
 - The configured `testToken` and `Basic` credentials are not verified as JWTs.
+- When `testKey` is used and the resolved `testUser` (or `true`) has no `privateKey`, a presented user JWT is not verified and the request is authenticated by the test key alone. If `testUser.privateKey` is set, the JWT is verified against that key.
 
 A request without an `Authorization` header is authenticated by its X-API-KEY alone.
 
@@ -109,7 +110,7 @@ _Notice that this is a different options object than the one passed to passport.
 
 #### testKey
 
-This is a key that can be set to use when Unit Testing your services. Using this key avoids the need to setup a key on a test db. 
+This is a key that can be set to use when Unit Testing your services. Using this key avoids the need to setup a key on a test db. If a user JWT is also sent, set `testUser.privateKey` to the secret that signed that JWT so `authenticate()` can verify it. 
 
 #### testUser
 

@@ -189,7 +189,11 @@ function Authenticator(options, logger) {
         req.application = result;
         req.tokens = { token: apikey, jwtToken: getAuthToken(req) };
 
-        if (result && jwtToken && !req.internalUser && !isTestToken(jwtToken)) {
+        // testKey resolves to testUser or true, which may have no signing key.
+        // In that test-mode case a presented user JWT cannot be verified, so authenticate by the test key alone.
+        const skipUserJwtForTestKey = apikey === options.testKey && !(result && result.privateKey);
+
+        if (result && jwtToken && !req.internalUser && !isTestToken(jwtToken) && !skipUserJwtForTestKey) {
           const user = fetchUserFromJwtToken(jwtToken, result.privateKey);
 
           if (!user) {

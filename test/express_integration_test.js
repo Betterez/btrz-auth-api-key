@@ -19,6 +19,7 @@ describe("Express integration", function () {
     validKey = "72ed8526-24a6-497f-8949-ec7ed6766aaf",
     validKeyWithNoUser = "10967537-7ea4-46f3-a723-9822db056646",
     validKeyWithDeletedUser = "10967537-7ea4-46f3-a723-9822db055757",
+    validKeyWithoutPrivateKey = "10967537-7ea4-46f3-a723-9822db055758",
     privateKey = "492a97f3-597f-4b54-84f5-f8ad3eb6ee36",
     internalAuthTokenSigningSecrets = {
       main: chance.hash(),
@@ -66,6 +67,7 @@ describe("Express integration", function () {
     {accountId: chance.hash(), key: validKey, privateKey: privateKey, userId: testFullUser._id.toString()},
     {accountId: chance.hash(), key: validKeyWithNoUser, privateKey: chance.guid(), userId: SimpleDao.objectId().toString()},
     {accountId: chance.hash(), key: validKeyWithDeletedUser, privateKey: chance.guid(), userId: deletedUser._id.toString()},
+    {accountId: chance.hash(), key: validKeyWithoutPrivateKey, userId: testFullUser._id.toString()},
     {...application},
     {accountId: chance.hash(), key: keyWithoutChannels, privateKey: privateKeyWithoutChannels, userId: deletedUser._id.toString(), channles: []}
   ];
@@ -314,6 +316,99 @@ describe("Express integration", function () {
       .then((response) => { assert.strictEqual(response.status, 200); return response; })
       .then((response) => { assert.deepStrictEqual(response.body, testUser); return response; })
       ;
+  });
+
+  describe("testKey with a presented JWT", () => {
+    function appWithAuthOptions(extraOptions) {
+      const auth = new Authenticator({...options, ...extraOptions}, mockLogger);
+      const testApp = express();
+      testApp.use(auth.initialize({userProperty: "account"}));
+      testApp.use(auth.authenticate());
+      testApp.get("/hello-world", function (req, res) {
+        res.status(200).json({account: req.account, user: req.user || null});
+      });
+      return testApp;
+    }
+
+    it("should authenticate the testKey with a user JWT when testUser has no privateKey", async function () {
+      const response = await request(app)
+        .get("/hello-world")
+        .set("X-API-KEY", testKey)
+        .set("Authorization", `Bearer ${validToken}`)
+        .set("Accept", "application/json");
+
+      assert.strictEqual(response.status, 200);
+      assert.deepStrictEqual(response.body, testUser);
+    });
+
+    it("should authenticate the testKey with a user JWT when testUser is not configured", async function () {
+      const testApp = appWithAuthOptions({testUser: undefined});
+      const response = await request(testApp)
+        .get("/hello-world")
+        .set("X-API-KEY", testKey)
+        .set("Authorization", `Bearer ${validToken}`)
+        .set("Accept", "application/json");
+
+      assert.strictEqual(response.status, 200);
+      assert.strictEqual(response.body.account, true);
+    });
+
+    it("should authenticate the testKey with the configured test token when testUser has no privateKey", async function () {
+      const response = await request(app)
+        .get("/hello-world")
+        .set("X-API-KEY", testKey)
+        .set("Authorization", `Bearer ${testToken}`)
+        .set("Accept", "application/json");
+
+      assert.strictEqual(response.status, 200);
+      assert.deepStrictEqual(response.body, testUser);
+    });
+
+    it("should verify a user JWT against testUser.privateKey when that key is present", async function () {
+      const testUserWithPrivateKey = {...testUser, privateKey};
+      const token = jwt.sign({user: testFullUser, aud: "betterez-app"}, privateKey, userTokenSigningOptions);
+      const testApp = appWithAuthOptions({testUser: testUserWithPrivateKey});
+      const response = await request(testApp)
+        .get("/hello-world")
+        .set("X-API-KEY", testKey)
+        .set("Authorization", `Bearer ${token}`)
+        .set("Accept", "application/json");
+
+      assert.strictEqual(response.status, 200);
+      assert.deepStrictEqual(response.body.account, testUserWithPrivateKey);
+      assert.strictEqual(response.body.user.aud, "betterez-app");
+    });
+
+    it("should return 401 for a user JWT signed with another key when testUser has a privateKey", async function () {
+      const testApp = appWithAuthOptions({testUser: {...testUser, privateKey}});
+      const tokenSignedWithAnotherKey = jwt.sign({user: testFullUser, aud: "betterez-app"}, chance.guid(), userTokenSigningOptions);
+      const response = await request(testApp)
+        .get("/hello-world")
+        .set("X-API-KEY", testKey)
+        .set("Authorization", `Bearer ${tokenSignedWithAnotherKey}`)
+        .set("Accept", "application/json");
+
+      assert.strictEqual(response.status, 401);
+    });
+  });
+
+  it("should authenticate an application record that has no privateKey by API key alone", async function () {
+    const response = await request(app)
+      .get("/hello-world")
+      .set("X-API-KEY", validKeyWithoutPrivateKey)
+      .set("Accept", "application/json");
+
+    assert.strictEqual(response.status, 200);
+  });
+
+  it("should return 401 when a user JWT is presented for an application record that has no privateKey", async function () {
+    const response = await request(app)
+      .get("/hello-world")
+      .set("X-API-KEY", validKeyWithoutPrivateKey)
+      .set("Authorization", `Bearer ${validToken}`)
+      .set("Accept", "application/json");
+
+    assert.strictEqual(response.status, 401);
   });
 
   it("should require api key header for token secured route", async function () {
