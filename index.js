@@ -223,7 +223,7 @@ function Authenticator(options, logger) {
     if (!req.headers.authorization || /^Basic /i.test(req.headers.authorization)) {
       return null;
     }
-    return getAuthToken(req) || null;
+    return req.headers.authorization.replace(/^Bearer\s*/, "") || null;
   }
 
   function decodeToken(token) {

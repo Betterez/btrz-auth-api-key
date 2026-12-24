@@ -1223,6 +1223,17 @@ describe("Express integration", function () {
       assert.strictEqual(response.status, 200);
     });
 
+    it("should authenticate by X-API-KEY alone when the Bearer scheme has no token", async () => {
+      const response = await request(app)
+        .get("/internal-flag")
+        .set("X-API-KEY", validKey)
+        .set("Authorization", "Bearer ")
+        .set("Accept", "application/json");
+
+      assert.strictEqual(response.status, 200);
+      assert.deepStrictEqual(response.body, {internalUser: false});
+    });
+
     it("should not treat Basic credentials as a JWT", async () => {
       const response = await request(app)
         .get("/internal-flag")
